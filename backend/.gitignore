@@ -1,11 +1,13 @@
 # Dependencies
 node_modules/
-package-lock.json
-yarn.lock
-pnpm-lock.yaml
 
 # Environment variables
 .env
+.env.*
+!.env.example
+
+# Test coverage
+coverage/
 
 # Prisma
 prisma/migrations/
