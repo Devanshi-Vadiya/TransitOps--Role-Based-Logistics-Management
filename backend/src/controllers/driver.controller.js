@@ -1,6 +1,7 @@
 const { prisma } = require('../config/db');
 const { addIsLicenseExpiredToDriver } = require('../services/driver.service');
 const AppError = require('../utils/AppError');
+const { invalidateAnalyticsCache } = require('../lib/cache');
 
 const getAllDrivers = async (req, res, next) => {
   try {
@@ -88,6 +89,8 @@ const createDriver = async (req, res, next) => {
 
     const driverWithExpiry = addIsLicenseExpiredToDriver(driver);
 
+    await invalidateAnalyticsCache();
+
     res.status(201).json({
       success: true,
       data: driverWithExpiry
@@ -132,6 +135,8 @@ const updateDriver = async (req, res, next) => {
 
     const driverWithExpiry = addIsLicenseExpiredToDriver(driver);
 
+    await invalidateAnalyticsCache();
+
     res.status(200).json({
       success: true,
       data: driverWithExpiry
@@ -148,6 +153,8 @@ const deleteDriver = async (req, res, next) => {
     await prisma.driver.delete({
       where: { id: parseInt(id) }
     });
+
+    await invalidateAnalyticsCache();
 
     res.status(200).json({
       success: true,
@@ -175,6 +182,8 @@ const suspendDriver = async (req, res, next) => {
     });
 
     const driverWithExpiry = addIsLicenseExpiredToDriver(driver);
+
+    await invalidateAnalyticsCache();
 
     res.status(200).json({
       success: true,

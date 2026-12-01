@@ -1,6 +1,5 @@
-const fs = require('fs');
-const path = require('path');
 const { prisma } = require('../config/db');
+const { getRedisStatus } = require('../lib/redis');
 
 // In-memory / file-backed settings store with sensible fleet defaults
 const defaultSettings = {
@@ -77,7 +76,7 @@ const getHealth = async (req, res, next) => {
       dbStatus = 'disconnected';
     }
 
-    const redisStatus = 'not_configured';
+    const redisStatus = await getRedisStatus();
     const uptime = process.uptime();
     const timestamp = new Date().toISOString();
 

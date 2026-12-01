@@ -17,6 +17,7 @@ const { getHealth } = require('./controllers/settings.controller');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
+app.set('trust proxy', 1);
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 // In dev: FRONTEND_URL=http://localhost:5173
