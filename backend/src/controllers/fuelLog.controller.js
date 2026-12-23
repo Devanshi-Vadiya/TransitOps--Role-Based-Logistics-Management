@@ -1,5 +1,6 @@
 const fuelLogService = require('../services/fuelLog.service');
 const AppError = require('../utils/AppError');
+const { invalidateAnalyticsCache } = require('../lib/cache');
 
 const getAllFuelLogs = async (req, res, next) => {
   try {
@@ -33,6 +34,8 @@ const createFuelLog = async (req, res, next) => {
       cost,
       date
     });
+
+    await invalidateAnalyticsCache();
 
     res.status(201).json({
       success: true,

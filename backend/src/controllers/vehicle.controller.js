@@ -1,6 +1,7 @@
 const { prisma } = require('../config/db');
 const { checkRegNumberUniqueness, validateStatusUpdate, getVehicleCosts: calculateVehicleCosts } = require('../services/vehicle.service');
 const AppError = require('../utils/AppError');
+const { invalidateAnalyticsCache } = require('../lib/cache');
 
 const getAllVehicles = async (req, res, next) => {
   try {
@@ -72,6 +73,8 @@ const createVehicle = async (req, res, next) => {
       }
     });
 
+    await invalidateAnalyticsCache();
+
     res.status(201).json({
       success: true,
       data: vehicle
@@ -109,6 +112,8 @@ const updateVehicle = async (req, res, next) => {
       data: updateData
     });
 
+    await invalidateAnalyticsCache();
+
     res.status(200).json({
       success: true,
       data: vehicle
@@ -128,6 +133,8 @@ const deleteVehicle = async (req, res, next) => {
       where: { id: parseInt(id) },
       data: { status: 'retired' }
     });
+
+    await invalidateAnalyticsCache();
 
     res.status(200).json({
       success: true,

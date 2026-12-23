@@ -1,6 +1,7 @@
 const { prisma } = require('../config/db');
 const AppError = require('../utils/AppError');
 const maintenanceService = require('../services/maintenance.service');
+const { invalidateAnalyticsCache } = require('../lib/cache');
 
 const getAllMaintenance = async (req, res, next) => {
   try {
@@ -71,6 +72,8 @@ const createMaintenance = async (req, res, next) => {
       priority
     });
 
+    await invalidateAnalyticsCache();
+
     res.status(201).json({
       success: true,
       data: maintenanceLog
@@ -86,6 +89,8 @@ const closeMaintenance = async (req, res, next) => {
     const { closing_notes } = req.body;
 
     const maintenanceLog = await maintenanceService.close(id, closing_notes);
+
+    await invalidateAnalyticsCache();
 
     res.status(200).json({
       success: true,

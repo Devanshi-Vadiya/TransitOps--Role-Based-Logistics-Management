@@ -13,21 +13,28 @@ const dashboardRoutes = require('./routes/dashboard.routes');
 const reportsRoutes = require('./routes/reports.routes');
 const aiRoutes = require('./routes/ai.routes');
 const settingsRoutes = require('./routes/settings.routes');
+const { getHealth } = require('./controllers/settings.controller');
+const AppError = require('./utils/AppError');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
+app.set('trust proxy', 1);
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 // In dev: FRONTEND_URL=http://localhost:5173
-// In prod: set FRONTEND_URL to your deployed frontend URL
-const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',');
+// In prod: set FRONTEND_URL to comma-separated deployed frontend origin(s)
+const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (e.g. mobile apps, Postman, curl)
+    // Allow requests with no origin (e.g. mobile apps, Postman, curl, healthchecks)
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error(`CORS: Origin ${origin} not allowed`));
+      callback(new AppError(`CORS: Origin ${origin} not allowed`, 403, 'CORS_FORBIDDEN'));
     }
   },
   credentials: true,
@@ -35,9 +42,15 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
-app.use(morgan('dev'));
+if (process.env.NODE_ENV !== 'test') {
+  app.use(morgan('dev'));
+}
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Health check routes (root /health for Docker/K8s, /api/health for frontend client)
+app.get('/health', getHealth);
+app.get('/api/health', getHealth);
 
 // Routes
 app.use('/api/auth', authRoutes);
@@ -51,11 +64,6 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/reports', reportsRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/settings', settingsRoutes);
-
-// Test route
-app.get('/api/health', (req, res) => {
-  res.json({ success: true, data: { message: 'TransitOps API is running!', status: 'online' } });
-});
 
 // Error handler (must be last middleware)
 app.use(errorHandler);

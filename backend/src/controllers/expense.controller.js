@@ -1,5 +1,6 @@
 const expenseService = require('../services/expense.service');
 const AppError = require('../utils/AppError');
+const { invalidateAnalyticsCache } = require('../lib/cache');
 
 const getAllExpenses = async (req, res, next) => {
   try {
@@ -34,6 +35,8 @@ const createExpense = async (req, res, next) => {
       amount,
       date
     });
+
+    await invalidateAnalyticsCache();
 
     res.status(201).json({
       success: true,

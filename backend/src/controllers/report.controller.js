@@ -1,8 +1,13 @@
 const reportService = require('../services/report.service');
+const { ANALYTICS_CACHE_KEYS, fetchWithCache } = require('../lib/cache');
 
 const getFuelEfficiency = async (req, res, next) => {
   try {
-    const report = await reportService.getFuelEfficiency();
+    const report = await fetchWithCache(
+      res,
+      ANALYTICS_CACHE_KEYS.REPORT_FUEL_EFFICIENCY,
+      () => reportService.getFuelEfficiency()
+    );
     res.status(200).json({
       success: true,
       data: report
@@ -14,7 +19,11 @@ const getFuelEfficiency = async (req, res, next) => {
 
 const getUtilization = async (req, res, next) => {
   try {
-    const report = await reportService.getUtilization();
+    const report = await fetchWithCache(
+      res,
+      ANALYTICS_CACHE_KEYS.REPORT_UTILIZATION,
+      () => reportService.getUtilization()
+    );
     res.status(200).json({
       success: true,
       data: report
@@ -26,7 +35,11 @@ const getUtilization = async (req, res, next) => {
 
 const getOperationalCost = async (req, res, next) => {
   try {
-    const report = await reportService.getOperationalCost();
+    const report = await fetchWithCache(
+      res,
+      ANALYTICS_CACHE_KEYS.REPORT_OPERATIONAL_COST,
+      () => reportService.getOperationalCost()
+    );
     res.status(200).json({
       success: true,
       data: report
@@ -38,7 +51,11 @@ const getOperationalCost = async (req, res, next) => {
 
 const getROI = async (req, res, next) => {
   try {
-    const report = await reportService.getROI();
+    const report = await fetchWithCache(
+      res,
+      ANALYTICS_CACHE_KEYS.REPORT_ROI,
+      () => reportService.getROI()
+    );
     res.status(200).json({
       success: true,
       data: report

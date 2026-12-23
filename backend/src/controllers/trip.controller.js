@@ -1,6 +1,7 @@
 const { prisma } = require('../config/db');
 const AppError = require('../utils/AppError');
 const tripService = require('../services/trip.service');
+const { invalidateAnalyticsCache } = require('../lib/cache');
 
 // Get all trips (with filtering)
 const getAllTrips = async (req, res, next) => {
@@ -103,6 +104,8 @@ const createTrip = async (req, res, next) => {
       include: { vehicle: true, driver: true }
     });
 
+    await invalidateAnalyticsCache();
+
     res.status(201).json({
       success: true,
       data: trip
@@ -117,6 +120,8 @@ const dispatchTrip = async (req, res, next) => {
   try {
     const { id } = req.params;
     const trip = await tripService.dispatch(parseInt(id));
+
+    await invalidateAnalyticsCache();
 
     res.status(200).json({
       success: true,
@@ -133,6 +138,8 @@ const completeTrip = async (req, res, next) => {
     const { id } = req.params;
     const trip = await tripService.complete(parseInt(id), req.body);
 
+    await invalidateAnalyticsCache();
+
     res.status(200).json({
       success: true,
       data: trip
@@ -147,6 +154,8 @@ const cancelTrip = async (req, res, next) => {
   try {
     const { id } = req.params;
     const trip = await tripService.cancel(parseInt(id));
+
+    await invalidateAnalyticsCache();
 
     res.status(200).json({
       success: true,
@@ -171,6 +180,8 @@ const deleteTrip = async (req, res, next) => {
     }
 
     await prisma.trip.delete({ where: { id: parseInt(id) } });
+
+    await invalidateAnalyticsCache();
 
     res.status(200).json({
       success: true,

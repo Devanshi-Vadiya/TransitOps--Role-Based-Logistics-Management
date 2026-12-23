@@ -1,6 +1,5 @@
-const fs = require('fs');
-const path = require('path');
 const { prisma } = require('../config/db');
+const { getRedisStatus } = require('../lib/redis');
 
 // In-memory / file-backed settings store with sensible fleet defaults
 const defaultSettings = {
@@ -74,16 +73,27 @@ const getHealth = async (req, res, next) => {
         dbStatus = 'connected';
       }
     } catch {
-      dbStatus = 'offline';
+      dbStatus = 'disconnected';
     }
+
+    const redisStatus = await getRedisStatus();
+    const uptime = process.uptime();
+    const timestamp = new Date().toISOString();
 
     res.status(200).json({
       success: true,
+      status: 'ok',
+      db: dbStatus,
+      redis: redisStatus,
+      uptime,
+      timestamp,
       data: {
         message: 'TransitOps API is running!',
+        status: 'online',
         dbStatus,
-        uptime: process.uptime(),
-        timestamp: new Date().toISOString(),
+        redisStatus,
+        uptime,
+        timestamp,
       }
     });
   } catch (error) {
