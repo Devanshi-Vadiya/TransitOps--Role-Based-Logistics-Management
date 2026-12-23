@@ -1,9 +1,15 @@
+require('dotenv/config');
 const { PrismaClient } = require('@prisma/client');
 const { PrismaPg } = require('@prisma/adapter-pg');
 const { Pool } = require('pg');
 const bcrypt = require('bcrypt');
 
-const connectionString = "postgresql://neondb_owner:npg_w8n5RrvXDmaG@ep-dawn-tooth-ao906iqj.c-2.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&connect_timeout=60";
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString || !connectionString.trim()) {
+  console.error('❌ Missing DATABASE_URL environment variable. Set DATABASE_URL in backend/.env or your environment before seeding.');
+  process.exit(1);
+}
+
 const pool = new Pool({ connectionString });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
@@ -135,9 +141,10 @@ async function main() {
 
 main()
   .catch((e) => {
-    console.error('Seed failed:', e);
+    console.error('Seed failed:', e?.message || 'Unexpected error');
     process.exit(1);
   })
   .finally(async () => {
     await prisma.$disconnect();
+    await pool.end();
   });

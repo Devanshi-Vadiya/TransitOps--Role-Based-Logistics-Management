@@ -14,6 +14,7 @@ const reportsRoutes = require('./routes/reports.routes');
 const aiRoutes = require('./routes/ai.routes');
 const settingsRoutes = require('./routes/settings.routes');
 const { getHealth } = require('./controllers/settings.controller');
+const AppError = require('./utils/AppError');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -21,15 +22,19 @@ app.set('trust proxy', 1);
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 // In dev: FRONTEND_URL=http://localhost:5173
-// In prod: set FRONTEND_URL to your deployed frontend URL
-const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',');
+// In prod: set FRONTEND_URL to comma-separated deployed frontend origin(s)
+const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (e.g. mobile apps, Postman, curl)
+    // Allow requests with no origin (e.g. mobile apps, Postman, curl, healthchecks)
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error(`CORS: Origin ${origin} not allowed`));
+      callback(new AppError(`CORS: Origin ${origin} not allowed`, 403, 'CORS_FORBIDDEN'));
     }
   },
   credentials: true,

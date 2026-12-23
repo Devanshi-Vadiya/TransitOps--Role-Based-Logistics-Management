@@ -429,11 +429,12 @@ Password: password123
 <summary><strong>backend/.env</strong></summary>
 
 ```env
-DATABASE_URL=postgresql://user:password@localhost:5432/transitops
+DATABASE_URL=postgresql://postgres:password@localhost:5432/transitops?schema=public
+REDIS_URL=redis://localhost:6379
 JWT_SECRET=your_jwt_secret_here
-JWT_EXPIRES_IN=8h
 PORT=5000
-CORS_ORIGIN=http://localhost:5173
+NODE_ENV=development
+FRONTEND_URL=http://localhost:5173
 ```
 
 </details>
@@ -442,7 +443,7 @@ CORS_ORIGIN=http://localhost:5173
 <summary><strong>frontend/.env</strong></summary>
 
 ```env
-VITE_API_BASE_URL=http://localhost:5000/api
+VITE_API_URL=http://localhost:5000/api
 ```
 
 </details>

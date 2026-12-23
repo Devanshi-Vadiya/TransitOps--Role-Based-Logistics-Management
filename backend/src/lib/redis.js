@@ -2,11 +2,23 @@ const { createClient } = require('redis');
 
 let client = null;
 let connectPromise = null;
+let connectTimeoutId = null;
 let warnedMissingUrl = false;
+
+const INITIAL_CONNECT_WAIT_MS = 1500;
+const MAX_BACKOFF_MS = 30000;
+
+const clearConnectTimer = () => {
+  if (connectTimeoutId) {
+    clearTimeout(connectTimeoutId);
+    connectTimeoutId = null;
+  }
+};
 
 /**
  * Connect to Redis using REDIS_URL (supports redis:// and rediss:// TLS URLs).
- * Fails open: returns null and logs a warning if REDIS_URL is unset or unreachable.
+ * Keeps a single client instance with bounded exponential backoff and fails open
+ * if REDIS_URL is unset, invalid, or Redis is temporarily unreachable.
  */
 const connectRedis = async () => {
   const redisUrl = process.env.REDIS_URL;
@@ -18,22 +30,25 @@ const connectRedis = async () => {
     return null;
   }
 
-  if (client && client.isReady) {
-    return client;
-  }
-
-  if (connectPromise) {
-    return connectPromise;
+  if (client) {
+    if (client.isReady) {
+      return client;
+    }
+    if (connectPromise) {
+      return connectPromise;
+    }
+    if (client.isOpen) {
+      return null;
+    }
   }
 
   const isTls = redisUrl.startsWith('rediss://');
   const socketOptions = {
     connectTimeout: 3000,
     reconnectStrategy: (retries) => {
-      if (retries > 5) {
-        return new Error('Redis reconnect attempts exhausted');
-      }
-      return Math.min(retries * 200, 2000);
+      const backoff = Math.min(500 * Math.pow(2, Math.min(retries, 6)), MAX_BACKOFF_MS);
+      const jitter = Math.floor(Math.random() * 200);
+      return backoff + jitter;
     },
   };
 
@@ -41,9 +56,23 @@ const connectRedis = async () => {
     socketOptions.tls = true;
   }
 
-  const nextClient = createClient({
-    url: redisUrl,
-    socket: socketOptions,
+  let nextClient;
+  try {
+    nextClient = createClient({
+      url: redisUrl,
+      socket: socketOptions,
+    });
+  } catch {
+    console.warn('[Redis] Invalid REDIS_URL configuration; continuing without Redis (fail-open).');
+    return null;
+  }
+
+  nextClient.on('ready', () => {
+    console.log('✅ Redis connected and ready');
+  });
+
+  nextClient.on('reconnecting', () => {
+    console.warn('[Redis] Reconnecting to Redis...');
   });
 
   nextClient.on('error', (err) => {
@@ -52,30 +81,39 @@ const connectRedis = async () => {
 
   client = nextClient;
 
-  connectPromise = (async () => {
-    try {
-      await nextClient.connect();
-      console.log('✅ Redis connected successfully');
-      return nextClient;
-    } catch (err) {
-      console.warn('[Redis] Connection failed (failing open):', err.message);
-      try {
-        if (nextClient.isOpen) {
-          await nextClient.disconnect();
-        }
-      } catch {
-        // Ignore cleanup errors during fail-open handling
-      }
-      if (client === nextClient) {
-        client = null;
-      }
+  const rawConnect = nextClient
+    .connect()
+    .then(() => nextClient)
+    .catch((err) => {
+      console.warn('[Redis] Initial connection failed (failing open):', err?.message || 'Connection failed');
       return null;
-    } finally {
+    });
+
+  // Never block startup indefinitely if Redis is offline; client keeps reconnecting in background
+  let localTimeoutId = null;
+  const timeoutPromise = new Promise((resolve) => {
+    localTimeoutId = setTimeout(() => {
+      if (connectTimeoutId === localTimeoutId) {
+        connectTimeoutId = null;
+      }
+      resolve(null);
+    }, INITIAL_CONNECT_WAIT_MS);
+    localTimeoutId.unref?.();
+  });
+  connectTimeoutId = localTimeoutId;
+
+  const racePromise = Promise.race([rawConnect, timeoutPromise]).finally(() => {
+    clearTimeout(localTimeoutId);
+    if (connectTimeoutId === localTimeoutId) {
+      connectTimeoutId = null;
+    }
+    if (connectPromise === racePromise) {
       connectPromise = null;
     }
-  })();
+  });
 
-  return connectPromise;
+  connectPromise = racePromise;
+  return racePromise;
 };
 
 /**
@@ -113,21 +151,25 @@ const getRedisStatus = async () => {
  * Gracefully disconnects the Redis client (used on server shutdown and test teardown).
  */
 const disconnectRedis = async () => {
+  clearConnectTimer();
   if (!client) {
+    connectPromise = null;
     return;
   }
   const activeClient = client;
   client = null;
   connectPromise = null;
   try {
-    if (activeClient.isOpen) {
-      await activeClient.quit();
+    if (activeClient.isReady) {
+      await activeClient.close();
+    } else if (activeClient.isOpen) {
+      activeClient.destroy();
     }
   } catch {
     try {
-      await activeClient.disconnect();
+      activeClient.destroy();
     } catch {
-      // Ignore disconnect errors
+      // Ignore cleanup errors
     }
   }
 };
