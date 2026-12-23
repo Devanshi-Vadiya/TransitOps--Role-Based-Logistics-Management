@@ -7,6 +7,8 @@ const adapter = new PrismaPg(pool);
 
 const prisma = new PrismaClient({ adapter });
 
+let disconnectPromise = null;
+
 const connectDB = async () => {
   try {
     await prisma.$connect();
@@ -19,4 +21,36 @@ const connectDB = async () => {
   }
 };
 
-module.exports = { prisma, connectDB };
+const disconnectDB = async () => {
+  if (disconnectPromise) {
+    return disconnectPromise;
+  }
+
+  disconnectPromise = (async () => {
+    let firstError = null;
+
+    try {
+      await prisma.$disconnect();
+    } catch (error) {
+      firstError = error;
+    }
+
+    try {
+      if (!pool.ended && !pool.ending) {
+        await pool.end();
+      }
+    } catch (error) {
+      if (!firstError) {
+        firstError = error;
+      }
+    }
+
+    if (firstError) {
+      throw firstError;
+    }
+  })();
+
+  return disconnectPromise;
+};
+
+module.exports = { prisma, pool, connectDB, disconnectDB };
