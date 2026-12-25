@@ -1,12 +1,22 @@
 import axios from 'axios';
 import toast from 'react-hot-toast';
+import {
+  clearCustomApiUrl,
+  getEffectiveApiUrl,
+  persistCustomApiUrl,
+  probeBackendHealth,
+} from './apiConfig.js';
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
+  baseURL: getEffectiveApiUrl().url,
 });
 
 api.interceptors.request.use(
   (config) => {
+    const effectiveUrl = getEffectiveApiUrl().url;
+    api.defaults.baseURL = effectiveUrl;
+    config.baseURL = effectiveUrl;
+
     const token = localStorage.getItem('token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -34,13 +44,31 @@ api.interceptors.response.use(
   }
 );
 
-export const checkBackendHealth = async () => {
-  try {
-    const res = await api.get('/health', { timeout: 3000 });
-    return { online: true, data: res.data };
-  } catch (err) {
-    return { online: false, error: err.message };
+export const getActiveApiConfig = () => {
+  const effective = getEffectiveApiUrl();
+  api.defaults.baseURL = effective.url;
+  return effective;
+};
+
+export const applyCustomApiUrl = (rawUrl) => {
+  const result = persistCustomApiUrl(rawUrl);
+  if (result.valid) {
+    api.defaults.baseURL = result.url;
   }
+  return result;
+};
+
+export const resetApiUrl = () => {
+  const defaultUrl = clearCustomApiUrl();
+  api.defaults.baseURL = defaultUrl;
+  return defaultUrl;
+};
+
+export const checkBackendHealth = async (candidateUrl) => {
+  const targetUrl = candidateUrl ?? getEffectiveApiUrl().url;
+  return probeBackendHealth(targetUrl, {
+    httpGet: (url, options) => axios.get(url, options),
+  });
 };
 
 export default api;

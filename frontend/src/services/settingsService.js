@@ -25,8 +25,15 @@ const settingsService = {
       // Graceful fallback to cached or default settings
     }
 
+    let settings = DEFAULT_SETTINGS;
     const cached = localStorage.getItem('fleetSettings');
-    const settings = cached ? JSON.parse(cached) : DEFAULT_SETTINGS;
+    if (cached) {
+      try {
+        settings = JSON.parse(cached);
+      } catch {
+        localStorage.removeItem('fleetSettings');
+      }
+    }
     return {
       success: true,
       data: {
@@ -54,8 +61,8 @@ const settingsService = {
     }
   },
 
-  checkHealth: async () => {
-    return await checkBackendHealth();
+  checkHealth: async (candidateUrl) => {
+    return await checkBackendHealth(candidateUrl);
   }
 };
 

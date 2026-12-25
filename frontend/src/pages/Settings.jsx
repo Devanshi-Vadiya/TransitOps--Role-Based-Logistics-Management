@@ -1,27 +1,64 @@
-import { useState, useEffect } from 'react';
-import { 
-  Settings as SettingsIcon, Server, Database, Shield, Sliders, 
-  RefreshCw, CheckCircle2, AlertTriangle, Save, Globe, Cpu, User, 
-  Lock, RotateCcw, Activity
+import { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  Settings as SettingsIcon, Server, Sliders,
+  RefreshCw, CheckCircle2, AlertTriangle, Save, Globe, User,
+  RotateCcw, Activity
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_DETAILS } from '../constants/roles';
 import settingsService from '../services/settingsService';
+import { getActiveApiConfig, applyCustomApiUrl, resetApiUrl } from '../services/api';
+import { validateAndNormalizeApiUrl } from '../services/apiConfig';
+
+const STATUS_BANNER_COPY = {
+  healthy: {
+    pillPrefix: 'Backend Connected',
+    title: 'Backend Service Connected & Active',
+    description:
+      'The frontend is actively communicating with the Express API and PostgreSQL database. Live queries and transactions are synced.',
+  },
+  degraded: {
+    pillPrefix: 'Backend Degraded',
+    title: 'Backend Reachable — PostgreSQL Disconnected (Degraded)',
+    description:
+      'The Express API responded, but PostgreSQL reported disconnected. Database-backed operations may fail until the database recovers.',
+  },
+  unverified_db: {
+    pillPrefix: 'Backend Reachable',
+    title: 'Backend Reachable — Database Unverified',
+    description:
+      'The Express API responded, but PostgreSQL connectivity could not be verified from the health response.',
+  },
+  offline: {
+    pillPrefix: 'Hybrid Mode (Fallback Ready)',
+    title: 'Backend Offline — Running in Hybrid Fallback Mode',
+    description:
+      'The frontend could not reach the backend API at the active target URL. Local workflows preserve fallback state until connectivity returns.',
+  },
+};
 
 export default function Settings() {
   const { user, role } = useAuth();
   const roleInfo = ROLE_DETAILS?.[role] ?? {};
 
   const [activeTab, setActiveTab] = useState('connection'); // 'connection', 'fleet', 'profile', 'diagnostics'
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testingConnection, setTestingConnection] = useState(false);
-  const [connectionStatus, setConnectionStatus] = useState({
-    online: false,
-    latency: null,
-    dbStatus: 'unknown',
-    url: import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
+  const [apiUrlError, setApiUrlError] = useState('');
+  const healthRequestIdRef = useRef(0);
+
+  const [connectionStatus, setConnectionStatus] = useState(() => {
+    const initialConfig = getActiveApiConfig();
+    return {
+      online: false,
+      overallState: 'offline',
+      latency: null,
+      dbStatus: 'unknown',
+      redisStatus: 'unknown',
+      url: initialConfig.url,
+      isCustom: initialConfig.isCustom,
+    };
   });
 
   const [formData, setFormData] = useState({
@@ -37,79 +74,194 @@ export default function Settings() {
     enableSmsAlerts: false,
   });
 
-  const [apiUrl, setApiUrl] = useState(
-    localStorage.getItem('custom_api_url') || import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
-  );
+  const [apiUrl, setApiUrl] = useState(() => getActiveApiConfig().url);
 
-  useEffect(() => {
-    loadSettings();
-    pingBackend();
-  }, []);
-
-  const loadSettings = async () => {
-    setLoading(true);
+  const loadSettings = useCallback(async () => {
     try {
       const res = await settingsService.getSettings();
       if (res.data?.settings) {
         setFormData(prev => ({ ...prev, ...res.data.settings }));
       }
-      if (res.data?.backendStatus) {
-        setConnectionStatus(prev => ({
-          ...prev,
-          online: res.data.backendStatus.status === 'online',
-          dbStatus: res.data.backendStatus.dbStatus || 'offline',
-        }));
-      }
     } catch {
       // Fallback loaded from storage
-    } finally {
-      setLoading(false);
     }
-  };
+  }, []);
 
-  const pingBackend = async () => {
+  const pingBackend = useCallback(async ({ targetUrl, isCustomOverride } = {}) => {
+    const requestId = ++healthRequestIdRef.current;
     setTestingConnection(true);
-    const start = performance.now();
+
+    const activeConfig = getActiveApiConfig();
+    const effectiveTarget = targetUrl ?? activeConfig.url;
+    const effectiveIsCustom =
+      typeof isCustomOverride === 'boolean' ? isCustomOverride : activeConfig.isCustom;
+
     try {
-      const health = await settingsService.checkHealth();
-      const end = performance.now();
-      const roundTrip = Math.round(end - start);
+      const health = await settingsService.checkHealth(effectiveTarget);
+      if (requestId !== healthRequestIdRef.current) {
+        return health;
+      }
 
       if (health.online) {
         setConnectionStatus({
           online: true,
-          latency: roundTrip,
-          dbStatus: health.data?.data?.dbStatus || 'connected',
-          url: apiUrl
+          overallState: health.overallState,
+          latency: health.latency,
+          dbStatus: health.dbStatus,
+          redisStatus: health.redisStatus,
+          url: health.url,
+          isCustom: effectiveIsCustom,
         });
-        toast.success(`Backend reached in ${roundTrip}ms`);
+
+        if (health.overallState === 'healthy') {
+          const redisNote =
+            health.redisStatus === 'disconnected' ? ' (Redis disconnected)' : '';
+          toast.success(`Backend & database healthy (${health.latency}ms)${redisNote}`);
+        } else if (health.overallState === 'degraded') {
+          toast.error(
+            `Backend reachable (${health.latency}ms), but PostgreSQL is disconnected.`
+          );
+        } else {
+          toast.error(
+            `Backend reachable (${health.latency}ms), but database status is unverified.`
+          );
+        }
       } else {
         setConnectionStatus({
           online: false,
+          overallState: 'offline',
           latency: null,
-          dbStatus: 'offline',
-          url: apiUrl
+          dbStatus: 'unknown',
+          redisStatus: 'unknown',
+          url: effectiveTarget,
+          isCustom: effectiveIsCustom,
         });
-        toast.error('Backend server is currently offline or unreachable.');
+        toast.error(health.error || 'Backend server is currently offline or unreachable.');
       }
+
+      return health;
     } catch {
-      setConnectionStatus({
-        online: false,
-        latency: null,
-        dbStatus: 'offline',
-        url: apiUrl
-      });
-      toast.error('Could not connect to backend.');
+      if (requestId === healthRequestIdRef.current) {
+        setConnectionStatus({
+          online: false,
+          overallState: 'offline',
+          latency: null,
+          dbStatus: 'unknown',
+          redisStatus: 'unknown',
+          url: effectiveTarget,
+          isCustom: effectiveIsCustom,
+        });
+        toast.error('Could not connect to backend.');
+      }
+      return { online: false, overallState: 'offline' };
     } finally {
-      setTestingConnection(false);
+      if (requestId === healthRequestIdRef.current) {
+        setTestingConnection(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSettings();
+    pingBackend();
+  }, [loadSettings, pingBackend]);
+
+  const handleSaveApiUrl = async () => {
+    if (testingConnection) {
+      return;
+    }
+
+    const validation = validateAndNormalizeApiUrl(apiUrl);
+    if (!validation.valid) {
+      setApiUrlError(validation.error);
+      toast.error(validation.error);
+      return;
+    }
+
+    setApiUrlError('');
+    const requestId = ++healthRequestIdRef.current;
+    setTestingConnection(true);
+
+    try {
+      const health = await settingsService.checkHealth(validation.url);
+      if (requestId !== healthRequestIdRef.current) {
+        return;
+      }
+
+      if (!health.online) {
+        const message =
+          health.error || 'Could not reach a valid TransitOps backend at that URL.';
+        setApiUrlError(message);
+        toast.error(`${message} Previous endpoint remains active.`);
+        return;
+      }
+
+      const persisted = applyCustomApiUrl(health.url);
+      if (!persisted.valid) {
+        setApiUrlError(persisted.error);
+        toast.error(persisted.error);
+        return;
+      }
+
+      setApiUrl(persisted.url);
+      setConnectionStatus({
+        online: true,
+        overallState: health.overallState,
+        latency: health.latency,
+        dbStatus: health.dbStatus,
+        redisStatus: health.redisStatus,
+        url: persisted.url,
+        isCustom: true,
+      });
+
+      if (health.overallState === 'healthy') {
+        const redisNote =
+          health.redisStatus === 'disconnected' ? ' (Redis disconnected)' : '';
+        toast.success(`Switched to ${persisted.url} (${health.latency}ms)${redisNote}`);
+      } else if (health.overallState === 'degraded') {
+        toast.error(
+          `Switched to ${persisted.url} (${health.latency}ms), but PostgreSQL is disconnected.`
+        );
+      } else {
+        toast.error(
+          `Switched to ${persisted.url} (${health.latency}ms), but database status is unverified.`
+        );
+      }
+
+      await loadSettings();
+    } catch {
+      if (requestId === healthRequestIdRef.current) {
+        const message = 'Could not verify endpoint. Previous endpoint remains active.';
+        setApiUrlError(message);
+        toast.error(message);
+      }
+    } finally {
+      if (requestId === healthRequestIdRef.current) {
+        setTestingConnection(false);
+      }
     }
   };
 
-  const handleSaveApiUrl = () => {
-    localStorage.setItem('custom_api_url', apiUrl);
-    toast.success('API endpoint updated. Testing connection...');
-    pingBackend();
+  const handleResetApiUrl = async () => {
+    if (testingConnection) {
+      return;
+    }
+
+    setApiUrlError('');
+    const defaultUrl = resetApiUrl();
+    setApiUrl(defaultUrl);
+
+    const health = await pingBackend({
+      targetUrl: defaultUrl,
+      isCustomOverride: false,
+    });
+    if (health?.online) {
+      await loadSettings();
+    }
   };
+
+  const isHealthy = connectionStatus.overallState === 'healthy';
+  const bannerCopy = STATUS_BANNER_COPY[connectionStatus.overallState] || STATUS_BANNER_COPY.offline;
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
@@ -145,17 +297,18 @@ export default function Settings() {
         {/* Live Backend Status Pill */}
         <div className="flex items-center gap-3">
           <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border ${
-            connectionStatus.online 
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-700' 
+            isHealthy
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
               : 'bg-amber-50 border-amber-200 text-amber-700'
           }`}>
-            <span className={`w-2 h-2 rounded-full ${connectionStatus.online ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
-            {connectionStatus.online 
-              ? `Backend Connected (${connectionStatus.latency ?? '<50'}ms)` 
-              : 'Hybrid Mode (Fallback Ready)'}
+            <span className={`w-2 h-2 rounded-full ${isHealthy ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+            {connectionStatus.online
+              ? `${bannerCopy.pillPrefix} (${connectionStatus.latency ?? 0}ms)`
+              : bannerCopy.pillPrefix}
           </div>
-          <button 
-            onClick={pingBackend} 
+          <button
+            type="button"
+            onClick={() => pingBackend()}
             disabled={testingConnection}
             className="p-2 rounded-xl border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors shadow-sm disabled:opacity-50"
             title="Refresh Connection"
@@ -221,31 +374,41 @@ export default function Settings() {
         <div className="space-y-6">
           {/* Status Banner */}
           <div className={`p-5 rounded-2xl border ${
-            connectionStatus.online 
-              ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900' 
+            isHealthy
+              ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
               : 'bg-amber-50/60 border-amber-200 text-amber-900'
           }`}>
             <div className="flex items-start gap-4">
-              <div className={`p-2.5 rounded-xl ${connectionStatus.online ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                {connectionStatus.online ? <CheckCircle2 className="w-6 h-6" /> : <AlertTriangle className="w-6 h-6" />}
+              <div className={`p-2.5 rounded-xl ${isHealthy ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                {isHealthy ? <CheckCircle2 className="w-6 h-6" /> : <AlertTriangle className="w-6 h-6" />}
               </div>
               <div className="flex-1">
                 <h3 className="text-base font-bold">
-                  {connectionStatus.online ? 'Backend Service Connected & Active' : 'Backend Running in Hybrid Fallback Mode'}
+                  {bannerCopy.title}
                 </h3>
                 <p className="text-sm mt-1 text-slate-600">
-                  {connectionStatus.online 
-                    ? 'The frontend is actively communicating with the Express API and PostgreSQL database. Live queries and transactions are synced.'
-                    : 'The frontend could not reach the Express server on localhost:5000 or the remote URL. The system seamlessly preserves local workflows and mock data so operations never stop.'}
+                  {bannerCopy.description}
                 </p>
                 <div className="mt-4 flex flex-wrap items-center gap-4 text-xs font-mono">
                   <span className="px-2.5 py-1 bg-white/80 rounded-md border border-slate-200">
                     Target: <strong>{connectionStatus.url}</strong>
+                    {connectionStatus.isCustom ? ' (Custom)' : ' (Default)'}
                   </span>
                   <span className="px-2.5 py-1 bg-white/80 rounded-md border border-slate-200">
                     Database: <strong>{connectionStatus.dbStatus}</strong>
                   </span>
-                  {connectionStatus.latency && (
+                  {connectionStatus.redisStatus !== 'unknown' && (
+                    <span
+                      className={`px-2.5 py-1 bg-white/80 rounded-md border ${
+                        connectionStatus.redisStatus === 'disconnected'
+                          ? 'border-amber-300 text-amber-800'
+                          : 'border-slate-200'
+                      }`}
+                    >
+                      Redis: <strong>{connectionStatus.redisStatus}</strong>
+                    </span>
+                  )}
+                  {connectionStatus.latency !== null && (
                     <span className="px-2.5 py-1 bg-white/80 rounded-md border border-slate-200">
                       Ping: <strong>{connectionStatus.latency}ms</strong>
                     </span>
@@ -268,7 +431,10 @@ export default function Settings() {
                 <input
                   type="text"
                   value={apiUrl}
-                  onChange={e => setApiUrl(e.target.value)}
+                  onChange={e => {
+                    setApiUrl(e.target.value);
+                    if (apiUrlError) setApiUrlError('');
+                  }}
                   placeholder="http://localhost:5000/api"
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-mono focus:bg-white focus:border-[#22C55E] focus:ring-2 focus:ring-[#22C55E]/20 outline-none"
                 />
@@ -281,7 +447,20 @@ export default function Settings() {
               >
                 <Save className="w-4 h-4" /> Apply &amp; Test
               </button>
+              <button
+                type="button"
+                onClick={handleResetApiUrl}
+                disabled={testingConnection}
+                className="btn-ghost border border-slate-200 shrink-0"
+              >
+                <RotateCcw className="w-4 h-4 text-slate-600" /> Reset to Default
+              </button>
             </div>
+            {apiUrlError && (
+              <p className="mt-2.5 text-xs font-medium text-red-600" role="alert">
+                {apiUrlError}
+              </p>
+            )}
           </div>
 
           {/* Quick Setup Instructions */}
@@ -524,7 +703,7 @@ export default function Settings() {
 
               <button
                 type="button"
-                onClick={pingBackend}
+                onClick={() => pingBackend()}
                 disabled={testingConnection}
                 className="btn-primary"
               >
